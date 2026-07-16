@@ -1,0 +1,38 @@
+# Local end-to-end stack: Triton VLA server + control-plane gateway.
+# The gateway falls back to its in-process mock if Triton is not GPU-backed, so
+# `docker compose up gateway` works on a laptop; add `triton` on an H100 host.
+services:
+  triton:
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile.triton
+    ports:
+      - "8000:8000"   # HTTP
+      - "8001:8001"   # gRPC
+      - "8002:8002"   # metrics
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "curl -f localhost:8000/v2/health/ready || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
+  gateway:
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile.gateway
+    ports:
+      - "8080:8080"
+    environment:
+      H100S_TRITON_URL: triton:8000
+      H100S_TRITON_MODEL: vla_ensemble
+      H100S_CLOUD_PROVIDER: mock
+      H100S_MAX_NODES: "16"
+    depends_on:
+      - triton

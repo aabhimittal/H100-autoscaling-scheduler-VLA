@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: h100sched
+resources:
+  - 00-namespace.yaml
+  - 10-h100-nodepool.yaml
+  - 20-triton-vla.yaml
+  - 30-gateway.yaml
+  - 40-hpa.yaml
+
+# Apply with:  kubectl apply -k deploy/k8s
+# (NodePool/EC2NodeClass need the Karpenter CRDs installed first.)
