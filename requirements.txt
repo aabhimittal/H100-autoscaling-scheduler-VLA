@@ -1,0 +1,13 @@
+# Core runtime dependency
+pydantic>=2.5
+
+# API gateway (optional but recommended)
+fastapi>=0.110
+uvicorn>=0.27
+httpx>=0.27
+
+# Serving / benchmarking helpers
+numpy>=1.24
+
+# To talk to a real Triton Inference Server, also install:
+#   pip install "tritonclient[http]>=2.40"

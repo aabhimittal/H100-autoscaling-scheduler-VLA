@@ -1,0 +1,17 @@
+# Gateway + scheduler control plane (CPU-only; no GPU needed here).
+FROM python:3.11-slim AS base
+
+ENV PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /app
+
+# Install deps first for better layer caching.
+COPY pyproject.toml requirements.txt README.md ./
+COPY src ./src
+RUN pip install --upgrade pip && pip install ".[api,serving]"
+
+EXPOSE 8080
+
+# The gateway drives the autoscaler and the complexity router.
+CMD ["uvicorn", "h100sched.api.server:app", "--host", "0.0.0.0", "--port", "8080"]

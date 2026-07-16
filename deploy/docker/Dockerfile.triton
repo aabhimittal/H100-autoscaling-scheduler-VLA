@@ -1,0 +1,19 @@
+# VLA serving image built on the official NVIDIA Triton server.
+# Requires the NVIDIA Container Toolkit and H100 GPUs at runtime (--gpus all).
+FROM nvcr.io/nvidia/tritonserver:24.05-py3
+
+# Bake the generated model repository into the image. Generate it first with:
+#   python -m h100sched.cli gen-triton --out ./model_repository
+# then drop your compiled TensorRT plans into each model's version dir.
+COPY model_repository /models
+
+# HTTP=8000, gRPC=8001, metrics=8002
+EXPOSE 8000 8001 8002
+
+# --model-control-mode=explicit lets the control plane load/unload tiers on demand.
+CMD ["tritonserver", \
+     "--model-repository=/models", \
+     "--model-control-mode=poll", \
+     "--repository-poll-secs=15", \
+     "--allow-metrics=true", \
+     "--metrics-port=8002"]

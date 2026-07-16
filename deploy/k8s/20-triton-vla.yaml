@@ -1,0 +1,60 @@
+# Triton Inference Server hosting the VLA ensemble on H100 GPUs.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: triton-vla
+  namespace: h100sched
+  labels: { app: triton-vla }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: triton-vla }
+  template:
+    metadata:
+      labels: { app: triton-vla }
+    spec:
+      # Land only on the Karpenter-provisioned H100 pool.
+      nodeSelector:
+        nvidia.com/gpu.product: NVIDIA-H100-80GB-HBM3
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: triton
+          image: ghcr.io/aabhimittal/h100sched-triton:latest
+          args:
+            - tritonserver
+            - --model-repository=/models
+            - --model-control-mode=poll
+            - --repository-poll-secs=15
+            - --allow-metrics=true
+            - --metrics-port=8002
+          ports:
+            - { name: http,    containerPort: 8000 }
+            - { name: grpc,    containerPort: 8001 }
+            - { name: metrics, containerPort: 8002 }
+          resources:
+            limits:
+              nvidia.com/gpu: 1          # one H100 per replica; HPA adds replicas
+          readinessProbe:
+            httpGet: { path: /v2/health/ready, port: 8000 }
+            initialDelaySeconds: 15
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /v2/health/live, port: 8000 }
+            initialDelaySeconds: 20
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: triton-vla
+  namespace: h100sched
+  labels: { app: triton-vla }
+spec:
+  selector: { app: triton-vla }
+  ports:
+    - { name: http,    port: 8000, targetPort: 8000 }
+    - { name: grpc,    port: 8001, targetPort: 8001 }
+    - { name: metrics, port: 8002, targetPort: 8002 }

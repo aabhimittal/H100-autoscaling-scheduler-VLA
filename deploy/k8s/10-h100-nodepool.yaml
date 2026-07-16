@@ -1,0 +1,59 @@
+# Karpenter NodePool that provisions H100 nodes on demand and scales them to zero
+# when idle. This is the cloud-native equivalent of the scheduler's MockProvider:
+# the autoscaler creates Pods with `nvidia.com/gpu` requests, Karpenter launches
+# p5.48xlarge (8x H100 80GB SXM) instances to fit them, and consolidates/terminates
+# them when they empty out. `consolidationPolicy: WhenEmptyOrUnderutilized` gives
+# the same scale-down behaviour as Autoscaler.decide()'s drain logic.
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: h100-gpu
+spec:
+  template:
+    metadata:
+      labels:
+        nvidia.com/gpu.product: NVIDIA-H100-80GB-HBM3
+        node.kubernetes.io/instance-family: p5
+    spec:
+      requirements:
+        - key: node.kubernetes.io/instance-type
+          operator: In
+          values: ["p5.48xlarge"]        # 8x H100 80GB SXM
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["on-demand", "spot"]  # spot for fault-tolerant simulations
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["amd64"]
+      taints:
+        - key: nvidia.com/gpu
+          value: "true"
+          effect: NoSchedule
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: h100-gpu
+  limits:
+    nvidia.com/gpu: "128"   # cap total fleet = 16 nodes x 8 GPUs (mirrors max_nodes)
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 5m    # matches H100S_SCALE_DOWN_COOLDOWN_SECONDS
+---
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: h100-gpu
+spec:
+  amiFamily: AL2
+  role: "KarpenterNodeRole-h100sched"
+  subnetSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: h100sched
+  securityGroupSelectorTerms:
+    - tags:
+        karpenter.sh/discovery: h100sched
+  blockDeviceMappings:
+    - deviceName: /dev/xvda
+      ebs:
+        volumeSize: 500Gi          # room for large VLA checkpoints + sim scratch
+        volumeType: gp3
