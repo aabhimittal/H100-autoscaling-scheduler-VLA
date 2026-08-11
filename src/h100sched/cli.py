@@ -36,12 +36,28 @@ def cmd_sim(args: argparse.Namespace) -> int:
         gpus_per_node=s.gpus_per_node,
     )
     sched = Scheduler(s, provider)
-    report = sched.run(duration, dt=args.dt, arrivals=jobs)
 
-    print(f"H100 autoscaling simulation — {args.minutes} min, {len(jobs)} jobs, seed={args.seed}")
+    # chaos injection: kill the busiest node at N evenly-spaced points mid-run to
+    # demonstrate spot-preemption / hardware-failure recovery via job requeue.
+    chaos_times = [duration * (0.4 + 0.4 * i / max(1, args.chaos)) for i in range(args.chaos)]
+    chaos_state = {"idx": 0}
+
+    def on_tick(sch, state):
+        while chaos_state["idx"] < len(chaos_times) and state.t >= chaos_times[chaos_state["idx"]]:
+            busiest = max(state.ready_nodes, key=lambda n: n.gpus_used, default=None)
+            if busiest is not None:
+                sch.fail_node(busiest.id, state.t, reason="chaos-injection")
+            chaos_state["idx"] += 1
+
+    report = sched.run(duration, dt=args.dt, arrivals=jobs, on_tick=on_tick if args.chaos else None)
+
+    chaos_note = f", chaos={args.chaos} node kills" if args.chaos else ""
+    print(f"H100 autoscaling simulation — {args.minutes} min, {len(jobs)} jobs, seed={args.seed}{chaos_note}")
     print("-" * 68)
     r = report.as_dict()
     print(f"  jobs completed        : {r['completed']}/{r['submitted']}")
+    print(f"  failed / requeued     : {r['failed']} / {r['requeues']}")
+    print(f"  backfilled placements : {r['backfills']}")
     print(f"  peak H100 nodes       : {r['peak_nodes']}  ({r['peak_nodes'] * s.gpus_per_node} GPUs)")
     print(f"  avg GPU utilization   : {r['avg_utilization']:.1%}")
     print(f"  avg / p95 / max wait  : {r['avg_wait_s']:.1f} / {r['p95_wait_s']:.1f} / {r['max_wait_s']:.1f} s")
@@ -151,6 +167,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--rate", type=float, default=2.0, help="baseline jobs/min")
     sp.add_argument("--dt", type=float, default=5.0, help="tick seconds")
     sp.add_argument("--capacity", type=int, default=0, help="max nodes cloud can supply (0=use max_nodes)")
+    sp.add_argument("--chaos", type=int, default=0, help="inject N node failures mid-run (spot preemption drill)")
     sp.add_argument("--seed", type=int, default=7)
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(func=cmd_sim)

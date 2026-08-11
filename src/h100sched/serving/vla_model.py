@@ -30,7 +30,33 @@ class VLARequest:
     occlusion: float = 0.0  # 0 clear .. 1 heavily occluded
     request_id: str = ""
 
+    MAX_INSTRUCTION_CHARS = 10_000
+    MIN_IMAGE_DIM = 14      # one ViT patch
+    MAX_IMAGE_DIM = 4_096
+
     def __post_init__(self) -> None:
+        # Industrial input hardening: robot stacks feed this straight from
+        # perception + operator input, so reject or clamp bad values here rather
+        # than letting them corrupt routing/latency estimates downstream.
+        self.instruction = self.instruction.strip()
+        if not self.instruction:
+            raise ValueError("instruction must be non-empty")
+        if len(self.instruction) > self.MAX_INSTRUCTION_CHARS:
+            raise ValueError(
+                f"instruction exceeds {self.MAX_INSTRUCTION_CHARS} chars "
+                f"({len(self.instruction)}); reject adversarial/corrupt payloads upstream"
+            )
+        for dim, name in ((self.image_height, "image_height"), (self.image_width, "image_width")):
+            if not (self.MIN_IMAGE_DIM <= dim <= self.MAX_IMAGE_DIM):
+                raise ValueError(
+                    f"{name}={dim} outside [{self.MIN_IMAGE_DIM}, {self.MAX_IMAGE_DIM}]"
+                )
+        if self.num_objects < 0:
+            raise ValueError("num_objects must be >= 0")
+        if not math.isfinite(self.occlusion):
+            raise ValueError("occlusion must be a finite number")
+        # clamp (not reject): noisy perception can emit 1.02 or -0.01
+        self.occlusion = min(1.0, max(0.0, self.occlusion))
         if not self.request_id:
             h = hashlib.sha1(
                 f"{self.instruction}|{self.image_height}x{self.image_width}".encode()

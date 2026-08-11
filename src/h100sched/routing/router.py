@@ -31,6 +31,7 @@ class RouteResult:
     baseline_tokens: int
     baseline_cost_usd: float
     reason: str
+    sla_at_risk: bool = False
 
     @property
     def token_savings(self) -> int:
@@ -87,4 +88,5 @@ class ComplexityRouter:
             baseline_tokens=baseline_tokens,
             baseline_cost_usd=baseline_cost,
             reason=decision.reason,
+            sla_at_risk=decision.sla_at_risk,
         )

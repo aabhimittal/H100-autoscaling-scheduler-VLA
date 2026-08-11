@@ -35,6 +35,17 @@ class JobQueue:
     def pop(self) -> SimulationJob:
         return heapq.heappop(self._heap)[3]
 
+    def remove(self, job: SimulationJob) -> bool:
+        """Remove a specific job (used by backfill). O(n), queue sizes are small."""
+        for i, item in enumerate(self._heap):
+            if item[3] is job:
+                self._heap[i] = self._heap[-1]
+                self._heap.pop()
+                if i < len(self._heap):
+                    heapq.heapify(self._heap)
+                return True
+        return False
+
     def pending_gpu_demand(self) -> int:
         return sum(item[3].gpus for item in self._heap)
 

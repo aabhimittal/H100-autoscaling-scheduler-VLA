@@ -50,18 +50,23 @@ def _advance(seconds: float = 5.0) -> None:
 
 # --------------------------------------------------------------------- schemas
 class InferBody(BaseModel):
-    instruction: str = Field(..., examples=["pick up the red block next to the cup"])
-    image_height: int = 224
-    image_width: int = 224
-    num_objects: int = 1
-    occlusion: float = 0.0
+    instruction: str = Field(
+        ..., min_length=1, max_length=10_000,
+        examples=["pick up the red block next to the cup"],
+    )
+    image_height: int = Field(224, ge=14, le=4096)
+    image_width: int = Field(224, ge=14, le=4096)
+    num_objects: int = Field(1, ge=0, le=1000)
+    occlusion: float = Field(0.0, ge=0.0, le=1.0)
 
 
 class JobBody(BaseModel):
     gpus: int = Field(1, ge=1)
-    duration_s: float = Field(60.0, gt=0)
-    priority: int = 5
-    name: str = ""
+    duration_s: float = Field(60.0, gt=0, le=7 * 86_400)   # cap runaway durations
+    priority: int = Field(5, ge=0, le=9)
+    name: str = Field("", max_length=200)
+    max_retries: int = Field(2, ge=0, le=10)
+    timeout_s: float | None = Field(None, gt=0)
 
 
 # ---------------------------------------------------------------------- routes
@@ -72,13 +77,18 @@ def healthz() -> dict[str, str]:
 
 @app.post("/v1/infer")
 def infer(body: InferBody) -> dict[str, Any]:
-    req = VLARequest(
-        instruction=body.instruction,
-        image_height=body.image_height,
-        image_width=body.image_width,
-        num_objects=body.num_objects,
-        occlusion=body.occlusion,
-    )
+    try:
+        # defense in depth: VLARequest re-validates (e.g. whitespace-only
+        # instructions pass min_length but strip to empty)
+        req = VLARequest(
+            instruction=body.instruction,
+            image_height=body.image_height,
+            image_width=body.image_width,
+            num_objects=body.num_objects,
+            occlusion=body.occlusion,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     res = _router.route(req)
     return {
         "request_id": res.request_id,
@@ -90,6 +100,7 @@ def infer(body: InferBody) -> dict[str, Any]:
         "tokens": res.tokens,
         "cost_usd": round(res.cost_usd, 6),
         "token_savings_vs_baseline": res.token_savings,
+        "sla_at_risk": res.sla_at_risk,
         "reason": res.reason,
     }
 
@@ -107,6 +118,8 @@ def submit_job(body: JobBody) -> dict[str, Any]:
         priority=body.priority,
         name=body.name,
         submitted_at=_clock["t"],
+        max_retries=body.max_retries,
+        timeout_s=body.timeout_s,
     )
     _scheduler.submit(job)
     _advance()
