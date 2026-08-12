@@ -39,6 +39,7 @@ jobs:
       - name: Smoke-test the CLI (no GPU)
         run: |
           h100sched sim   --minutes 5 --seed 2
+          h100sched sim   --minutes 5 --seed 2 --chaos 2
           h100sched bench --requests 500 --mock --sla 10
           h100sched route --requests 200
           h100sched gen-triton --out /tmp/model_repository

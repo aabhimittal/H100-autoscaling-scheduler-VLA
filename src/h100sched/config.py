@@ -32,6 +32,12 @@ class Settings(BaseModel):
     node_boot_seconds: float = Field(90.0, ge=0)
     scale_down_cooldown_seconds: float = Field(300.0, ge=0)
     cost_per_node_hour: float = Field(98.32, ge=0)
+    # hard spend ceiling for a run; 0 = unlimited. Once cumulative node cost
+    # reaches this, the scheduler stops provisioning (existing nodes keep working).
+    max_cost_usd: float = Field(0.0, ge=0)
+    # EASY backfill: let small jobs run around a blocked head-of-line job without
+    # delaying its reserved start.
+    backfill_enabled: bool = True
 
     # ---- triton serving ----
     triton_url: str = "localhost:8000"

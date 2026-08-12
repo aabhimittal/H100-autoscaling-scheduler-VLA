@@ -5,6 +5,13 @@ installed and a server is reachable; otherwise it transparently falls back to an
 in-process :class:`MockVLAModel` so the whole pipeline — router, benchmark, API —
 runs on a laptop with no GPU. Callers get the same :class:`InferenceResult`
 either way.
+
+A **circuit breaker** guards the real path: after ``breaker_threshold``
+consecutive Triton failures the client stops hammering the broken server and
+serves from the mock for ``breaker_cooldown_s``; the first request after the
+cooldown probes Triton again (half-open) and a single failure re-opens the
+breaker. Robots keep acting on degraded actions instead of stalling — for
+real-time control, a served fallback beats a timeout.
 """
 
 from __future__ import annotations
@@ -42,14 +49,33 @@ class TritonVLAClient:
         model_name: str = "vla_ensemble",
         mock_model: MockVLAModel | None = None,
         force_mock: bool = False,
+        breaker_threshold: int = 3,
+        breaker_cooldown_s: float = 30.0,
+        clock=None,
     ) -> None:
         self.url = url
         self.model_name = model_name
         self.mock_model = mock_model or _DEFAULT_MODEL
+        self.breaker_threshold = max(1, breaker_threshold)
+        self.breaker_cooldown_s = breaker_cooldown_s
+        self._clock = clock or time.monotonic
+        self._failures = 0
+        self._open_until = -1.0
         self._triton = None
         if not force_mock:
             self._triton = self._try_connect()
         self.backend = "triton" if self._triton is not None else "mock"
+
+    @property
+    def breaker_open(self) -> bool:
+        return self._clock() < self._open_until
+
+    def _record_failure(self) -> None:
+        self._failures += 1
+        if self._failures >= self.breaker_threshold:
+            self._open_until = self._clock() + self.breaker_cooldown_s
+            # half-open: after the cooldown one more failure re-opens immediately
+            self._failures = self.breaker_threshold - 1
 
     def _try_connect(self):
         try:
@@ -65,8 +91,13 @@ class TritonVLAClient:
         return None
 
     def infer(self, req: VLARequest) -> InferenceResult:
-        if self._triton is not None:
-            return self._infer_triton(req)
+        if self._triton is not None and not self.breaker_open:
+            try:
+                result = self._infer_triton(req)
+                self._failures = 0  # healthy again: fully close the breaker
+                return result
+            except Exception:
+                self._record_failure()
         return self._infer_mock(req)
 
     # -- real path -------------------------------------------------------------

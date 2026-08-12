@@ -8,6 +8,7 @@ monthly budget so :class:`RoutingPolicy` can de-escalate under pressure.
 
 from __future__ import annotations
 
+import threading
 from collections import defaultdict
 from dataclasses import dataclass, field
 
@@ -66,6 +67,8 @@ class TokenMeter:
         self.stats = UsageStats()
         self._per_tier_req: dict[str, int] = defaultdict(int)
         self._per_tier_tok: dict[str, int] = defaultdict(int)
+        # the gateway serves concurrent requests; accounting must never race
+        self._lock = threading.Lock()
 
     def record(
         self,
@@ -75,16 +78,17 @@ class TokenMeter:
         baseline_tokens: int,
         baseline_cost_usd: float,
     ) -> None:
-        s = self.stats
-        s.requests += 1
-        s.tokens += tokens
-        s.cost_usd += cost_usd
-        s.baseline_tokens += baseline_tokens
-        s.baseline_cost_usd += baseline_cost_usd
-        self._per_tier_req[tier_name] += 1
-        self._per_tier_tok[tier_name] += tokens
-        s.per_tier_requests = dict(self._per_tier_req)
-        s.per_tier_tokens = dict(self._per_tier_tok)
+        with self._lock:
+            s = self.stats
+            s.requests += 1
+            s.tokens += tokens
+            s.cost_usd += cost_usd
+            s.baseline_tokens += baseline_tokens
+            s.baseline_cost_usd += baseline_cost_usd
+            self._per_tier_req[tier_name] += 1
+            self._per_tier_tok[tier_name] += tokens
+            s.per_tier_requests = dict(self._per_tier_req)
+            s.per_tier_tokens = dict(self._per_tier_tok)
 
     @property
     def budget_exhausted(self) -> bool:

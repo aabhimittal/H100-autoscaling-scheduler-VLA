@@ -69,6 +69,11 @@ class RoutingDecision:
     tier: ModelTier
     baseline_tier: ModelTier          # the always-largest tier, for savings math
     reason: str
+    # True when even the fastest viable tier is estimated to breach the latency
+    # SLA (e.g. an oversized observation). The request is still served on the
+    # fastest tier, but callers should alert on this instead of silently missing
+    # control deadlines.
+    sla_at_risk: bool = False
 
 
 class RoutingPolicy:
@@ -120,10 +125,17 @@ class RoutingPolicy:
             idx -= 1
             reason += "; downshifted for latency SLA"
 
+        # even the smallest tier can breach the SLA (e.g. oversized observation):
+        # serve anyway on the fastest tier, but flag it for alerting.
+        at_risk = self.tiers[idx].est_latency_ms(req) > self.latency_sla_ms
+        if at_risk:
+            reason += "; SLA AT RISK (no tier fits the latency budget)"
+
         return RoutingDecision(
             tier=self.tiers[idx],
             baseline_tier=self.baseline_tier,
             reason=reason,
+            sla_at_risk=at_risk,
         )
 
     def _cheapest_within_sla(self, req: VLARequest) -> int | None:

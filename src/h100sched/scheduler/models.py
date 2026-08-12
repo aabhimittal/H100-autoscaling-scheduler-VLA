@@ -49,12 +49,22 @@ class SimulationJob:
     started_at: float | None = None
     finished_at: float | None = None
     node_id: int | None = None
+    # industrial controls: retry budget for node failures / preemptions, and an
+    # optional wall-clock kill switch for hung simulations.
+    max_retries: int = 2
+    retries: int = 0
+    timeout_s: float | None = None
+    failure_reason: str = ""
 
     def __post_init__(self) -> None:
         if self.gpus < 1:
             raise ValueError("job must request >= 1 GPU")
         if self.duration_s <= 0:
             raise ValueError("job duration must be positive")
+        if self.timeout_s is not None and self.timeout_s <= 0:
+            raise ValueError("timeout_s must be positive when set")
+        if self.max_retries < 0:
+            raise ValueError("max_retries must be >= 0")
         if not self.name:
             self.name = f"sim-{self.id}"
 

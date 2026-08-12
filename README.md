@@ -88,6 +88,7 @@ The step-by-step build and deployment guide lives in [`docs/`](docs):
 3. [Triton VLA serving](docs/03-triton-vla.md) — model repository, TensorRT, and the sub-10 ms budget.
 4. [Complexity routing](docs/04-complexity-routing.md) — the estimator, tier ladder and token accounting.
 5. [End-to-end walkthrough](docs/05-end-to-end-walkthrough.md) — laptop → cloud, step by step.
+6. [Industrial hardening](docs/06-industrial-hardening.md) — spot preemption, timeouts, backfill, cost caps, circuit breaker, input hardening — and the edge-case suite that proves each one.
 
 ## Configuration
 
@@ -96,10 +97,25 @@ Everything is configured through `H100S_*` environment variables (see
 Key knobs: `H100S_GPUS_PER_NODE`, `H100S_MAX_NODES`, `H100S_TARGET_GPU_UTILIZATION`,
 `H100S_LATENCY_SLA_MS`, `H100S_ROUTER_MONTHLY_BUDGET_USD`.
 
+## Resilience
+
+Production failure modes are first-class: spot preemption and node failures
+(retry with preserved queue position), hung-job timeouts, EASY backfill around
+blocked head-of-line jobs (starvation-free by reservation), hard cost ceilings,
+a circuit breaker on the Triton path, and strict input validation. Rehearse a
+preemption storm any time:
+
+```bash
+h100sched sim --minutes 20 --chaos 3    # kill 3 busy nodes mid-run; jobs still finish
+```
+
+See [docs/06-industrial-hardening.md](docs/06-industrial-hardening.md) for the
+full failure-mode matrix.
+
 ## Testing
 
 ```bash
-pytest            # unit + integration tests for every subsystem
+pytest            # unit + integration + industrial edge-case tests
 ruff check src    # lint
 ```
 
